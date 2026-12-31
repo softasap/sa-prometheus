@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+
+name="prometheus"
+description="Prometheus monitoring system"
+command="{{ prometheus_base_dir }}/server/prometheus"
+command_args="--config.file={{ prometheus_config_path }}/prometheus.yml --storage.tsdb.path={{ prometheus_data_dir }} {{ prometheus_extra_startup_params }}"
+command_background="yes"
+command_user="{{ prometheus_user }}:{{ prometheus_group }}"
+pidfile="/run/prometheus.pid"
+output_log="/var/log/prometheus/server.log"
+error_log="/var/log/prometheus/error.log"
+
+depend() {
+  need net
+  after firewall
+}

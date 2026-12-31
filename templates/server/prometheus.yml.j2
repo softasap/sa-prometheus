@@ -1,6 +1,6 @@
 global:
-  scrape_interval:     15s # By default, scrape targets every 15 seconds.
-  evaluation_interval: 15s # By default, scrape targets every 15 seconds.
+  scrape_interval:     {{ prometheus_global_scrape_interval }} # By default, scrape targets every {{ prometheus_global_scrape_interval }}.
+  evaluation_interval: {{ prometheus_global_evaluation_interval }} # By default, evaluate rules every {{ prometheus_global_evaluation_interval }}.
   # scrape_timeout is set to the global default (10s).
 
   # The labels to add to any time series or alerts when communicating with

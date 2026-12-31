@@ -1,32 +1,41 @@
 ---
 # defaults file for sa-prometheus
 
-role_dir: "{{role_path}}"
+role_dir: "{{ role_path }}"
 
-option_install_go: false
-go_version: 1.6
-
-
-prometheus_user:   prometheus
-prometheus_group:  prometheus
+prometheus_user: prometheus
+prometheus_group: prometheus
 
 prometheus_base_dir: /opt/prometheus
 prometheus_data_dir: "{{ prometheus_base_dir }}/data"
-prometheus_exporters_dir: "{{prometheus_base_dir}}/exporters"
-prometheus_exporters_config_dir: /etc/prometheus/exporters
 
+# Version policy (AGENTS.md 2i): role downloads the upstream release tarball
+# for every family, so the pin tracks the upstream recommended release.
+# Bumped 2.22.1 (legacy, stale since 2020) -> 3.17.0 (upstream latest, 2026-12-10).
+prometheus_version: "3.17.0"
 
-prometheus_version:                 "2.22.1"
-prometheus_node_exporter_version:   "1.0.1"
-prometheus_alertmanager_version:    "0.21.0"
+prometheus_config_path: /etc/prometheus
+prometheus_rule_path: "{{ prometheus_config_path }}/rules"
+prometheus_file_sd_config_path: "{{ prometheus_config_path }}/tgroups"
 
-prometheus_config_path:          /etc/prometheus
-prometheus_rule_path:            "{{ prometheus_config_path }}/rules"
-prometheus_file_sd_config_path:  "{{ prometheus_config_path }}/tgroups"
+# Global scrape/evaluation cadence — observable in the running instance
+# through /api/v1/status/config.
+prometheus_global_scrape_interval: 15s
+prometheus_global_evaluation_interval: 15s
 
-#prometheus_extra_startup_params: "--web.enable-admin-api"
+# prometheus_extra_startup_params: "--storage.tsdb.retention.time=30d --web.enable-admin-api"
 prometheus_extra_startup_params: ""
 
+# Optional alerting rule files installed into prometheus_rule_path:
+#   prometheus_rules:
+#     - name: portal_alerts
+#       content: |
+#         groups:
+#           - name: portals.rules
+#             rules:
+#               - alert: google_com
+#                 expr: probe_http_status_code{instance="google.com"} != 200
+#                 for: 2m
 prometheus_rules: []
 
 prometheus_dist_url: "https://github.com/prometheus/prometheus/releases/download/v{{ prometheus_version }}/prometheus-{{ prometheus_version }}.linux-amd64.tar.gz"

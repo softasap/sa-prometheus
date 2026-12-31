@@ -1,35 +1,37 @@
 ---
-- hosts: www
+- name: Example prometheus + grafana stack behind nginx
+  hosts: www
+  become: true
 
   vars:
-    - root_dir: ..
-
+    root_dir: ..
 
   pre_tasks:
-    - debug: msg="Pre tasks section"
+    - name: Display pre tasks section
+      ansible.builtin.debug:
+        msg: "Pre tasks section"
 
   roles:
-     - {
-         role: "sa-prometheus"
-       }
-     - {
-         role: "sa-nginx"
-       }
-     - {
-         role: "sa-grafana"
-       }
-
+    - role: sa-prometheus
+    - role: sa-nginx
+    - role: sa-grafana
 
   tasks:
+    - name: Display tasks section
+      ansible.builtin.debug:
+        msg: "Tasks section"
 
-    - debug: msg="Tasks section"
+    - name: Template grafana nginx site
+      ansible.builtin.template:
+        src: "{{ root_dir }}/templates/grafana.conf.j2"
+        dest: /etc/nginx/sites-enabled/grafana
 
-    - template: src="{{root_dir}}/templates/grafana.conf.j2" dest="/etc/nginx/sites-enabled/grafana"
-      become: yes
+    - name: Template prometheus nginx site
+      ansible.builtin.template:
+        src: "{{ root_dir }}/templates/prometheus.conf.j2"
+        dest: /etc/nginx/sites-enabled/prometheus
 
-    - template: src="{{root_dir}}/templates/prometheus.conf.j2" dest="/etc/nginx/sites-enabled/prometheus"
-      become: yes
-
-
-    - service: name="nginx" state="restarted"
-      become: yes
+    - name: Restart nginx
+      ansible.builtin.service:
+        name: nginx
+        state: restarted

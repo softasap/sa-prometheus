@@ -1,0 +1,13 @@
+[Unit]
+Description=Prometheus monitoring system
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User={{ prometheus_user }}
+Group={{ prometheus_group }}
+ExecStart={{ prometheus_base_dir }}/server/prometheus --config.file={{ prometheus_config_path }}/prometheus.yml --storage.tsdb.path={{ prometheus_data_dir }} {{ prometheus_extra_startup_params }}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
