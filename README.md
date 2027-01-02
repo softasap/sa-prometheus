@@ -417,6 +417,12 @@ Please adjust the path accordingly.
 ```
 
 
+## Migration notes
+
+### From 1.8.0
+
+- `option_install_go` and `go_version` — removed. The role installs upstream binary releases, so no Go toolchain is built anymore.
+
 Copyright and license
 ---------------------
 
