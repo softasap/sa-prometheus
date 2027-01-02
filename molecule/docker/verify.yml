@@ -1,0 +1,114 @@
+---
+# Ansible verifier for the docker scenario. Same acceptance as the default
+# scenario minus the openrc branch (containers are Ubuntu with real systemd
+# via the safe cgroup-v2 recipe, so systemd asserts stay).
+# The GOLD API query works in containers: prometheus is pure userspace.
+- name: Verify sa-prometheus (docker)
+  hosts: all
+  gather_facts: true
+  become: true
+  vars:
+    prometheus_version: "{{ hostvars[inventory_hostname].prometheus_version | default('3.17.0') }}"
+    prometheus_base_dir: "{{ hostvars[inventory_hostname].prometheus_base_dir | default('/opt/prometheus') }}"
+    prometheus_global_scrape_interval: "{{ hostvars[inventory_hostname].prometheus_global_scrape_interval | default('15s') }}"
+  tasks:
+    - name: Verify | Assert prometheus binary is present
+      ansible.builtin.stat:
+        path: "{{ prometheus_base_dir }}/server/prometheus"
+      register: prometheus_binary
+
+    - name: Verify | Assert binary exists
+      ansible.builtin.assert:
+        that:
+          - prometheus_binary.stat.exists
+          - prometheus_binary.stat.executable
+        fail_msg: "{{ prometheus_base_dir }}/server/prometheus not found or not executable"
+        success_msg: "prometheus binary present at {{ prometheus_binary.stat.path }}"
+
+    - name: Verify | Report installed prometheus version
+      ansible.builtin.command: "{{ prometheus_base_dir }}/server/prometheus --version"
+      changed_when: false
+      register: prometheus_version_out
+
+    - name: Verify | Assert installed version matches pinned {{ prometheus_version }}
+      ansible.builtin.assert:
+        that:
+          - "prometheus_version in prometheus_version_out.stdout"
+        fail_msg: "installed prometheus is not {{ prometheus_version }}: {{ prometheus_version_out.stdout_lines | first }}"
+        success_msg: "prometheus --version reports {{ prometheus_version }} (installed)"
+
+    - name: Verify | Assert service is active (systemd)
+      ansible.builtin.command: systemctl is-active prometheus
+      changed_when: false
+      register: prometheus_active
+      # noqa: command-instead-of-module
+      when: ansible_service_mgr == 'systemd'
+
+    - name: Verify | Assert service is enabled (systemd)
+      ansible.builtin.command: systemctl is-enabled prometheus
+      changed_when: false
+      register: prometheus_enabled
+      # noqa: command-instead-of-module
+      when: ansible_service_mgr == 'systemd'
+
+    - name: Verify | Assert prometheus running and enabled (systemd)
+      ansible.builtin.assert:
+        that:
+          - prometheus_active.stdout | trim == 'active'
+          - prometheus_enabled.stdout | trim == 'enabled'
+        fail_msg: "prometheus service is not running/enabled ({{ prometheus_active.stdout | trim }}/{{ prometheus_enabled.stdout | trim }})"
+        success_msg: "prometheus systemd service is running and enabled"
+      when: ansible_service_mgr == 'systemd'
+
+    - name: Verify | Collect TCP listeners
+      ansible.builtin.command: ss -tln
+      changed_when: false
+      register: prometheus_listeners
+
+    - name: Verify | Assert listener bound on 9090
+      ansible.builtin.assert:
+        that:
+          - "':9090' in prometheus_listeners.stdout"
+        fail_msg: "no listener bound on 9090"
+        success_msg: "prometheus listener bound on 9090"
+
+    - name: Verify | GOLD | Query live API for up
+      # retry while the first scrape (10s interval) settles after service start
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:9090/api/v1/query?query=up"
+        return_content: true
+      register: prometheus_up_query
+      until:
+        - prometheus_up_query.status == 200
+        - prometheus_up_query.json.status == 'success'
+        - prometheus_up_query.json.data.result | length > 0
+        - (prometheus_up_query.json.data.result | selectattr('value', 'defined') | selectattr('value.1', '==', '1') | list | length) > 0
+      retries: 10
+      delay: 5
+
+    - name: Verify | GOLD | Evaluate up series
+      vars:
+        prometheus_up_one: "{{ prometheus_up_query.json.data.result | selectattr('value.1', '==', '1') | list }}"
+        prometheus_self_series: "{{ prometheus_up_one | selectattr('metric.job', '==', 'prometheus') | list }}"
+      ansible.builtin.assert:
+        that:
+          - prometheus_up_query.json.status == 'success'
+          - prometheus_up_one | length > 0
+          - prometheus_self_series | length > 0
+          - prometheus_self_series[0].value[1] == '1'
+        fail_msg: "GOLD query failed: {{ prometheus_up_query.json }}"
+        success_msg: "GOLD: /api/v1/query?query=up -> status=success, up==1 series: {{ prometheus_up_one | map(attribute='metric.instance') | list | join(', ') }} (self-scrape target up)"
+
+    - name: Verify | Fetch effective config from live API
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:9090/api/v1/status/config"
+        return_content: true
+      register: prometheus_status_config
+
+    - name: Verify | Assert role default scrape_interval observable in running instance
+      ansible.builtin.assert:
+        that:
+          - prometheus_status_config.json.status == 'success'
+          - "'scrape_interval: ' ~ prometheus_global_scrape_interval in prometheus_status_config.json.data.yaml"
+        fail_msg: "scrape_interval: {{ prometheus_global_scrape_interval }} not present in effective config"
+        success_msg: "role default scrape_interval ({{ prometheus_global_scrape_interval }}) observable via /api/v1/status/config"

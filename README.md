@@ -1,7 +1,7 @@
 # sa-prometheus
 
 
-[![Build Status](https://travis-ci.org/softasap/sa-prometheus.svg?branch=master)](https://travis-ci.org/softasap/sa-prometheus)
+![CI](https://github.com/softasap/sa-prometheus/actions/workflows/ci.yml/badge.svg)
 
 
 # Usage:
@@ -35,19 +35,13 @@ roles:
   - {
       role: "sa-prometheus",
 
-      option_install_go: true,
-      go_version: 1.6,
-
-
       prometheus_user:   prometheus,
       prometheus_group:  prometheus,
 
       prometheus_base_dir: /opt/prometheus,
       prometheus_data_dir: "{{ prometheus_base_dir }}/data",
 
-      prometheus_version:                 2.0.0,
-      prometheus_node_exporter_version:   0.15.2,
-      prometheus_alertmanager_version:    0.11.0,
+      prometheus_version: 3.17.0,
 
       prometheus_config_path:          /etc/prometheus
     }
@@ -55,6 +49,74 @@ roles:
 
 ```
 
+### Versions
+
+The role installs the upstream release tarball on every supported family
+(Debian/Ubuntu distro packages trail upstream far behind, and EL9/Alpine have
+no AppStream prometheus at all), so `prometheus_version` tracks the upstream
+recommended release. The legacy default `2.22.1` was bumped to `3.17.0`
+(upstream latest, December 2026). Override at will.
+
+### Tune the scrape cadence
+
+```YAML
+
+vars:
+  prometheus_global_scrape_interval: 30s
+  prometheus_global_evaluation_interval: 30s
+
+```
+
+### Alerting rules
+
+Install rule files into `/etc/prometheus/rules` (globbed by the shipped
+config) via the `prometheus_rules` list — each entry is templated to
+`{{ prometheus_rule_path }}/<name>.yml`:
+
+```YAML
+
+vars:
+  prometheus_rules:
+    - name: portal_alerts
+      content: |
+        groups:
+          - name: portals.rules
+            rules:
+              - alert: google_com
+                expr: probe_http_status_code{instance="google.com"} != 200
+                for: 2m
+                labels:
+                  severity: critical
+
+```
+
+### Startup flags / retention
+
+Pass extra prometheus command-line flags (for example TSDB retention) with
+
+```YAML
+
+vars:
+  prometheus_extra_startup_params: "--storage.tsdb.retention.time=30d"
+
+```
+
+### Upgrades
+
+For in-place version bumps `{{ prometheus_base_dir }}/upgrade.sh` re-downloads
+a new tarball, re-links `server` and restarts the service, keeping the existing
+config, rules and targets.
+
+### Changes vs legacy releases
+
+- removed the optional `option_install_go` / `go_version` bootstrap — the
+  upstream binary install needs no Go toolchain (was opt-in, default off)
+- removed the in-role node_exporter provisioning helper
+  (`prometheus_node_exporter_version`) — it was unreachable legacy code and
+  depends on a missing internal task file; use a dedicated exporter role
+- `prometheus_alertmanager_version` was never consumed by the role and is gone;
+  alertmanager is a separate deployment
+  (https://github.com/softasap/sa-prometheus-alertmanager)
 
 Best cookied with Grafana (example included in box example , see related article on  https://www.digitalocean.com/community/tutorials/how-to-add-a-prometheus-dashboard-to-grafana)
 
@@ -219,8 +281,7 @@ templates:
 # The root route on which each incoming alert enters.                                                                                                                                 [53/539]
 route:
   # The labels by which incoming alerts are grouped together. For example,
-  # multiple alerts coming in for cluster=A and alertname=LatencyHigh would
-  # be batched into a single group.
+  # multiple alerts for the same instance would be grouped together.
   group_by: ['alertname', 'cluster', 'service']
 
   # When a new group of alerts is created by an incoming alert, wait at
@@ -231,11 +292,12 @@ route:
   group_wait: 30s
 
   # When the first notification was sent, wait 'group_interval' to send a batch
-  # of new alerts that started firing for that group.
+  # of new alerts that started firing shortly after another are batched
+  # together on the first notification.
   group_interval: 5m
 
   # If an alert has successfully been sent, wait 'repeat_interval' to
-  # resend them.
+  # resend it.
   repeat_interval: 3h
 
   # A default receiver
@@ -252,9 +314,9 @@ route:
   - match_re:
       service: ^(foo1|foo2|baz)$
     receiver: slack-channel
-    # The service has a sub-route for critical alerts, any alerts
-    # that do not match, i.e. severity != critical, fall-back to the
-    # parent node and are sent to 'team-X-mails'
+    # The service route is intended for grouping alerts related to a list
+    # of services. If an alert doesn't match, i.e. severity != critical, fall-back to the
+    # parent node and send it to 'team-X-mails'
     routes:
     - match:
         severity: critical
@@ -267,14 +329,10 @@ route:
     - match:
         severity: critical
       receiver: slack-channel
-
-  # This route handles all alerts coming from a database service. If there's
-  # no team to handle it, it defaults to the DB team.
   - match:
       service: database
     receiver: slack-channel
-    # Also group alerts by affected database.
-    group_by: [alertname, cluster, database]
+
     routes:
     - match:
         owner: team-X
@@ -319,6 +377,24 @@ templates:
 
 ```
 
+## Local testing
+
+Molecule drives the role across `rocky9`, `ubuntu2404`, `debian13` and
+`alpine319` libvirt VMs, plus a CI-friendly docker scenario
+(`ubuntu2404` / `ubuntu2604` containers with real systemd via a
+host-isolated cgroup v2 recipe). The verifier asserts the service is running
+and enabled, the 9090 listener is bound, the installed `prometheus --version`
+matches the pinned release, the role's `scrape_interval` default is visible in
+the running config, and — the end-to-end gold check — a live query of
+`/api/v1/query?query=up` returns `status=success` with the self-scrape target
+at `up == 1`.
+
+```bash
+poetry install
+poetry run molecule test -s default   # libvirt (KVM) matrix
+poetry run molecule test -s docker    # CI-friendly containers
+```
+
 usage with ansible-galaxy workflow
 ----------------------------------
 
@@ -340,6 +416,12 @@ Please adjust the path accordingly.
 
 ```
 
+
+## Migration notes
+
+### From 1.8.0
+
+- `option_install_go` and `go_version` — removed. The role installs upstream binary releases, so no Go toolchain is built anymore.
 
 Copyright and license
 ---------------------

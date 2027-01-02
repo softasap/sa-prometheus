@@ -1,2 +1,20 @@
 ---
-# handlers file for sa-prometheus
+- name: Restart prometheus
+  # systemd unit template changes need daemon-reload before restart
+  ansible.builtin.systemd:
+    name: prometheus
+    state: restarted
+    daemon_reload: true
+    enabled: true
+  become: true
+  when: ansible_service_mgr == 'systemd'
+  listen: Restart prometheus
+
+- name: Restart prometheus (openrc)
+  ansible.builtin.service:
+    name: prometheus
+    state: restarted
+    enabled: true
+  become: true
+  when: ansible_service_mgr != 'systemd'
+  listen: Restart prometheus
